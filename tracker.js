@@ -1,0 +1,139 @@
+const express = require('express');
+const cors = require('cors');
+const sqlite3 = require('sqlite3').verbose();
+
+const app = express();
+
+app.use(cors({
+    origin: '*',
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type']
+}));
+
+app.use(express.json());
+
+const BOT_TOKEN = '8685099869:AAFt96aUAMtjZk-Ga1KReroDmpPpTd9y5hI';
+const CHAT_ID = '@jcjjcjjduxh';
+
+// =========================
+// 📦 БАЗА ДАННЫХ (SQLite)
+// =========================
+const db = new sqlite3.Database('./orders.db');
+
+db.serialize(() => {
+    db.run(`
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT,
+            name TEXT,
+            phone TEXT,
+            email TEXT,
+            items TEXT,
+            total TEXT,
+            created_at TEXT
+        )
+    `);
+});
+
+// =========================
+// 🤖 TELEGRAM
+// =========================
+async function sendToTelegram(text) {
+    try {
+        await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: CHAT_ID,
+                text,
+                parse_mode: "HTML"
+            })
+        });
+    } catch (e) {
+        console.error('Telegram error:', e);
+    }
+}
+
+// =========================
+// 📌 ОЖИДАЕМЫЕ ДАННЫЕ
+// =========================
+/*
+POST /track
+{
+  "order_id": "123",
+  "name": "Ivan",
+  "phone": "380....",
+  "email": "test@mail.com",
+  "total": "1200",
+  "items": [
+    {"name":"Product 1","qty":1}
+  ]
+}
+*/
+
+// =========================
+// 🚀 API
+// =========================
+app.post('/track', (req, res) => {
+
+    const {
+        order_id,
+        name,
+        phone,
+        email,
+        total,
+        items
+    } = req.body;
+
+    // 🔐 простая защита
+    if (!phone && !email) {
+        return res.status(400).json({ error: 'Invalid data' });
+    }
+
+    const created_at = new Date().toISOString();
+
+    const itemsText = Array.isArray(items)
+        ? items.map(i => `${i.name} x${i.qty}`).join(', ')
+        : '';
+
+    // =========================
+    // 🗄️ СОХРАНЕНИЕ В БАЗУ
+    // =========================
+    db.run(`
+        INSERT INTO orders (order_id, name, phone, email, items, total, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [
+        order_id,
+        name,
+        phone,
+        email,
+        itemsText,
+        total,
+        created_at
+    ]);
+
+    // =========================
+    // 🤖 TELEGRAM УВЕДОМЛЕНИЕ
+    // =========================
+    sendToTelegram(`
+🔥 <b>Новая заявка</b>
+
+🆔 <b>ID:</b> ${order_id || 'нет'}
+👤 <b>Имя:</b> ${name || '-'}
+📞 <b>Телефон:</b> ${phone || '-'}
+📧 <b>Email:</b> ${email || '-'}
+💰 <b>Сумма:</b> ${total || '-'}
+🛒 <b>Товары:</b> ${itemsText || '-'}
+
+🕒 ${created_at}
+    `);
+
+    console.log('ORDER SAVED:', req.body);
+
+    res.json({ status: 'ok' });
+});
+
+// =========================
+app.listen(3000, () => {
+    console.log('Server running on http://localhost:3000');
+});
